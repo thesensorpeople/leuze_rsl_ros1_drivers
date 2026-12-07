@@ -8,8 +8,9 @@
 #include <ros/console.h>
 #include <string>
 
-RSL200Interface::RSL200Interface(std::string address, std::string port, std::string topic, ros::NodeHandle* nh):
-  Interface(address, port, topic, nh)
+RSL200Interface::RSL200Interface(std::string address, std::string port, std::string topic, ros::NodeHandle* nh,
+                                 std::string bind_ip, std::string scanner_port):
+  Interface(address, port, topic, nh, bind_ip, scanner_port)
 {
   // -135/135 0.1
   pub_scan_ = nh_.advertise<sensor_msgs::LaserScan>(topic, 50);
@@ -73,18 +74,29 @@ void RSL200Interface::resetDefault()
 
 void RSL200Interface::parseExtendedStatusProfile(std::basic_string<unsigned char> buffer)
 {
+  if (buffer.length() < sizeof(DatagramExtendedStatusProfile_rsl200))
+  {
+    ROS_ERROR_STREAM_THROTTLE(5, "[Laser Scanner] Parsing Extended Status Profile of incorrect length "
+                    << buffer.length()
+                    << ", expected "
+                    << sizeof(DatagramExtendedStatusProfile_rsl200));
+    return;
+  }
   DatagramExtendedStatusProfile_rsl200 *esp =
         reinterpret_cast<DatagramExtendedStatusProfile_rsl200 *>(const_cast<unsigned char *>(buffer.c_str()));
 
   if (buffer.length() != esp->frame.h1.total_length)
   {
-    ROS_ERROR_STREAM("[Laser Scanner] Parsing Extended Status Profile of incorrect length "
+    ROS_ERROR_STREAM_THROTTLE(5, "[Laser Scanner] Parsing Extended Status Profile of incorrect length "
                     << buffer.length()
                     << ", expected "
                     << esp->frame.h1.total_length);
     return;
   }
-  verifyConfiguration(*esp);
+  if (!verifyConfiguration(*esp))
+  {
+    return;
+  }
 
   status_msg_.header.frame_id = header_frame_;
   status_msg_.header.stamp = ros::Time::now();
@@ -111,8 +123,14 @@ void RSL200Interface::parseExtendedStatusProfile(std::basic_string<unsigned char
 }
 
 
-void RSL200Interface::verifyConfiguration(DatagramExtendedStatusProfile_rsl200 d_esp)
+bool RSL200Interface::verifyConfiguration(DatagramExtendedStatusProfile_rsl200 d_esp)
 {
+  int beam_count = d_esp.getBeamCount();
+  if (beam_count <= 0)
+  {
+    ROS_ERROR_STREAM_THROTTLE(5, "[Laser Scanner] Invalid measurement contour description, skipping Extended Profile.");
+    return false;
+  }
   // Devision by because the resolution is 0.2° (use /10 for RSL400):
   float min_angle_from_esp = (static_cast<float>(d_esp.measurement_contour_descritption.start_index)/5);
   // +1 here to account for the fact that internal calculations are for example
@@ -126,7 +144,7 @@ void RSL200Interface::verifyConfiguration(DatagramExtendedStatusProfile_rsl200 d
 
   if (!compareTwoFloats(min_angle_from_esp, laser_scan_.angle_min))
   {
-    ROS_WARN_STREAM("[Laser Scanner] Current internal minimum angle of "
+    ROS_WARN_STREAM_THROTTLE(5, "[Laser Scanner] Current internal minimum angle of "
                     << laser_scan_.angle_min
                     << " does not match the value received from the laser "
                     << min_angle_from_esp
@@ -136,7 +154,7 @@ void RSL200Interface::verifyConfiguration(DatagramExtendedStatusProfile_rsl200 d
 
   if (!compareTwoFloats(max_angle_from_esp, laser_scan_.angle_max))
   {
-    ROS_WARN_STREAM("[Laser Scanner] Current internal maximum angle of "
+    ROS_WARN_STREAM_THROTTLE(5, "[Laser Scanner] Current internal maximum angle of "
                     << laser_scan_.angle_max
                     << " does not match the value received from the laser "
                     << max_angle_from_esp
@@ -144,17 +162,19 @@ void RSL200Interface::verifyConfiguration(DatagramExtendedStatusProfile_rsl200 d
     laser_scan_.angle_max = max_angle_from_esp;
   }
 
-  if (scan_size_ != d_esp.getBeamCount())
+  if (scan_size_ != beam_count)
   {
-    ROS_WARN_STREAM("[Laser Scanner] Current internal beam count of "
+    ROS_WARN_STREAM_THROTTLE(5, "[Laser Scanner] Current internal beam count of "
                     << scan_size_ << " does not match the value received from the laser "
-                    << d_esp.getBeamCount()
+                    << beam_count
                     << ". Adjusting internally");
-    scan_size_ = d_esp.getBeamCount();
+    scan_size_ = beam_count;
+    laser_scan_.ranges.resize(scan_size_);
+    laser_scan_.intensities.resize(scan_size_);
   }
   if (measure_counter_ != 0)
   {
-    ROS_WARN_STREAM("[Laser Scanner] Received ExtendedProfile at unexcepted timing.");
+    ROS_WARN_STREAM_THROTTLE(5, "[Laser Scanner] Received ExtendedProfile at unexcepted timing.");
     measure_counter_ = 0;
   }
   scan_data_.clear();
@@ -164,11 +184,12 @@ void RSL200Interface::verifyConfiguration(DatagramExtendedStatusProfile_rsl200 d
   // Length 56 is fixed
   if (d_esp.frame.h1.total_length != 56)  // [RSL400] Use 48 for RSL400
   {
-    ROS_ERROR_STREAM("[Laser Scanner] Parsing Extended Status Profile of incorrect length "
+    ROS_ERROR_STREAM_THROTTLE(5, "[Laser Scanner] Parsing Extended Status Profile of incorrect length "
                       << d_esp.frame.h1.total_length
                       << ", expected "
                       << 56);  // [RSL400] Use 48 for RSL400
   }
+  return true;
 }
 
 

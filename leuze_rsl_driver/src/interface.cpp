@@ -8,8 +8,9 @@
 #include <ros/console.h>
 #include <string>
 
-Interface::Interface(std::string address, std::string port, std::string topic, ros::NodeHandle* nh):
-  HardwareInterface(address, port, this),
+Interface::Interface(std::string address, std::string port, std::string topic, ros::NodeHandle* nh,
+                     std::string bind_ip, std::string scanner_port):
+  HardwareInterface(address, port, this, bind_ip, scanner_port),
   nh_(*nh)
 {
   // No action needed
@@ -39,6 +40,11 @@ int Interface::parseBuffer(std::basic_string<unsigned char> buffer)
   {
     LogBufferToDebug(buffer);
   }
+  if (buffer.length() < sizeof(Frame))
+  {
+    ROS_ERROR_STREAM_THROTTLE(5, "[Laser Scanner] Received datagram of incorrect length " << buffer.length());
+    return -1;
+  }
   Frame *frame = reinterpret_cast<Frame *>(const_cast<unsigned char *>(buffer.c_str()));
 
   // To get the scanner type (0 for RSL400, 1 for RSL200) extract the highest 8 bits of the received fram ID:
@@ -57,13 +63,17 @@ int Interface::parseBuffer(std::basic_string<unsigned char> buffer)
   {
     if (configuration_received_ == false)
     {
-       ROS_WARN_STREAM("[Laser Scanner] Scan data header not received, skipping measurement.");
+       ROS_WARN_STREAM_THROTTLE(5, "[Laser Scanner] Scan data header not received, skipping measurement.");
     }
     else
     {
       if (frame->scan_number != scan_number_)
       {
-        ROS_WARN_STREAM("[Laser Scanner] Unexpected Scan Data id, skipping measurement.");
+        ROS_WARN_STREAM_THROTTLE(5, "[Laser Scanner] Unexpected Scan Data id, skipping measurement.");
+      }
+      else if (frame->block >= scan_data_.size())
+      {
+        ROS_WARN_STREAM_THROTTLE(5, "[Laser Scanner] Unexpected Scan Data block, skipping measurement.");
       }
       else
       {
@@ -77,7 +87,7 @@ int Interface::parseBuffer(std::basic_string<unsigned char> buffer)
   }
   else
   {
-    ROS_ERROR_STREAM("[Laser Scanner] Unknown ID : " << frame->id);
+    ROS_ERROR_STREAM_THROTTLE(5, "[Laser Scanner] Unknown ID : " << frame->id);
     return -1;
   }
   if (measure_counter_ == scan_size_)
@@ -89,7 +99,7 @@ int Interface::parseBuffer(std::basic_string<unsigned char> buffer)
   }
   if (measure_counter_ >= scan_size_)
   {
-    ROS_WARN_STREAM("[Laser Scanner] Scan measure counter overflowed, resetting");
+    ROS_WARN_STREAM_THROTTLE(5, "[Laser Scanner] Scan measure counter overflowed, resetting");
     configuration_received_ = false;
     resetDefault();
   }
@@ -105,12 +115,23 @@ DatagramMeasurementDataType Interface::parseScanData(std::basic_string<unsigned 
   DatagramMeasurementDataType mdt;
   int length = 0;
   mdt.frame = frame;
+
+  // Buffer length should match length declared by header
+  if (mdt.frame->h1.total_length != buffer.length())
+  {
+    ROS_ERROR_STREAM_THROTTLE(5, "[Laser Scanner] Parsing Scan data message of incorrect length "
+                      << buffer.length()
+                      << ", expected "
+                      << mdt.frame->h1.total_length);
+    return mdt;
+  }
+
   if (frame->id == 3)
   {
     length = (frame->h1.total_length - 20) / 4;
     // Capturing 4 bytes at a time - 2 for distance and 2 for signal strength
     // as per UDP spec pg 14 table 3.6
-    for (int i = 20; i < buffer.length(); i += 4 )
+    for (int i = 20; i + 3 < buffer.length(); i += 4 )
     {
       uint16_t distance = convertBytesToUint16(buffer[i], buffer[i+1]);
       uint16_t intensity = convertBytesToUint16(buffer[i+2], buffer[i+3]);
@@ -121,7 +142,7 @@ DatagramMeasurementDataType Interface::parseScanData(std::basic_string<unsigned 
   else if (frame->id == 6)
   {
     length = (frame->h1.total_length - 20) / 2;
-    for (int i = 20; i < buffer.length(); i += 2 )   // Capturing 2 bytes at a time for distance
+    for (int i = 20; i + 1 < buffer.length(); i += 2 )   // Capturing 2 bytes at a time for distance
     {
       uint16_t distance = convertBytesToUint16(buffer[i], buffer[i+1]);
       mdt.data_distance.push_back(distance);
@@ -129,15 +150,6 @@ DatagramMeasurementDataType Interface::parseScanData(std::basic_string<unsigned 
     }
   }
 
-  // Buffer length should match length declared by header
-  if (mdt.frame->h1.total_length != buffer.length())
-  {
-    ROS_ERROR_STREAM("[Laser Scanner] Parsing Scan data message of incorrect length "
-                      << buffer.length()
-                      << ", expected "
-                      << mdt.frame->h1.total_length);
-    return mdt;
-  }
   // Number of distance/signal values is equal to data length in bytes/4 (because 4 bytes per value)
   // Data langth is total length of datagram - 20 (which is fixed frame size)
   // Refer UDP specs pg 14 3.3.2.2. This gives number of "measurement data values"/"scan values".

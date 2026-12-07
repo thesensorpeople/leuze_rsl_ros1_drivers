@@ -15,7 +15,8 @@
 class Interface : public HardwareInterface<UDPConnection>, DataParser
 {
 public:
-    Interface(std::string address, std::string port, std::string topic, ros::NodeHandle* nh);
+    Interface(std::string address, std::string port, std::string topic, ros::NodeHandle* nh,
+              std::string bind_ip = "0.0.0.0", std::string scanner_port = "0");
     ~Interface();
 
     void connect();

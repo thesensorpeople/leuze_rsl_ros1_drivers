@@ -12,12 +12,13 @@
 class RSL200Interface : public Interface
 {
 public:
-    RSL200Interface(std::string address, std::string port, std::string topic, ros::NodeHandle* nh);
+    RSL200Interface(std::string address, std::string port, std::string topic, ros::NodeHandle* nh,
+                    std::string bind_ip = "0.0.0.0", std::string scanner_port = "0");
     ~RSL200Interface();
 
 protected:
     void resetDefault() override;
-    void verifyConfiguration(DatagramExtendedStatusProfile_rsl200 d_esp);
+    bool verifyConfiguration(DatagramExtendedStatusProfile_rsl200 d_esp);
     void parseExtendedStatusProfile(std::basic_string<unsigned char> buffer) override;
     void publishScan() override;
 

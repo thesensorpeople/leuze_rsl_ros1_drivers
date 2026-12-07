@@ -26,15 +26,19 @@ int main(int argc, char *argv[])
     std::string address = argv[1];
     std::string port = argv[2];
     std::string topic = argv[3];
+    std::string bind_ip = argc > 4 ? argv[4] : "0.0.0.0";
+    std::string scanner_port = argc > 5 ? argv[5] : "0";
 
     std::cout << "address: " << address << std::endl;
     std::cout << "port: " << port << std::endl;
     std::cout << "topic: " << topic << std::endl;
+    std::cout << "bind_ip: " << bind_ip << std::endl;
+    std::cout << "scanner_port: " << scanner_port << std::endl;
 
 #if defined(RSL200)
-    RSL200Interface rsl_interface(address, port, topic, &n);
+    RSL200Interface rsl_interface(address, port, topic, &n, bind_ip, scanner_port);
 #elif defined(RSL400)
-    RSL400Interface rsl_interface(address, port, topic, &n);
+    RSL400Interface rsl_interface(address, port, topic, &n, bind_ip, scanner_port);
 #endif
     rsl_interface.connect();
 

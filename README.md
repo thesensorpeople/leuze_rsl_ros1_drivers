@@ -114,6 +114,10 @@ roslaunch leuze_bringup leuze_bringup_rsl200_1.launch sensor_ip:=192.168.20.7 po
 - `sensor_ip` : The IPv4 address of the laser scanner. This can be configured from the Sensor Studio software tool in Windows. The scanner also displays its currently configured IP during power on startup.   
 - `port`: The port number of the scanner. Can be similarly configured on Sensor Studio, but not displayed on the sensor during startup.
 - `topic`: The name of a topic the laser scanner should use to publish its measurement data (e.g. "scan1"). The driver appears under this name in the RViz tool.
+- `bind_ip` (optional, default `0.0.0.0`): The local IPv4 address the driver listens on. Set it to the address of the receiving device (e.g. `192.168.10.2`) to ignore other network interfaces.
+- `scanner_port` (optional, default `0` = off): The source UDP port of the scanner. If set, only datagrams from `sensor_ip` and this port are accepted.
+
+The driver only accepts datagrams sent from `sensor_ip`; datagrams from other addresses are ignored.
 
 > For more information on how to setup the IP and Port values of the scanner using Sensor Studio, see section *Scanner Setup*.   
 
